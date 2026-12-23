@@ -1,31 +1,55 @@
 # Security Data Flow Diagram
 
-**Legend:** Solid edges/components are current Phase 2 behavior. Dashed edges are a proposed Milestone 2 design only and do not exist in the implementation.
+**Status:** Proposed worker and IPC elements are design-only. Solid edges show current flows; dashed edges show proposed flows. `TB` labels identify trust boundaries.
 
 ```mermaid
 flowchart LR
-  O[Operator] -->|CLI arguments| C[EndpointGuard CLI / coordinator]
-  CFG[(Local configuration)] -->|policy and limits| C
-  FS[(Host file system: untrusted names, metadata, bytes)] -->|enumerated paths / opened bytes| C
-  C --> H[Hash and lightweight current checks]
-  H -->|current result| F[Finding model]
-  F --> DB[(SQLite evidence store)]
-  F --> LOG[(Append-only decision log / hash chain)]
-  C --> OUT[Console result]
-  DB --> OUT
-  LOG --> OUT
-  C -.->|bounded read-only input + digest| W[Proposed restricted parser worker]
-  W -.->|bounded typed response + digest| C
-  W -.->|no network; no arbitrary host path| X[Restricted OS boundary]
+  OP[Operator]
+  CFG[(Local configuration)]
+  subgraph TB1[TB1: invocation and policy]
+    CO[Coordinator / CLI]
+  end
+  FS[(Untrusted host file system\npaths, metadata, source bytes)]
+  subgraph TB2[TB2: untrusted file input]
+    ST[(Private per-job staged byte snapshot\nproposed, max 256 MiB)]
+  end
+  subgraph TB3[TB3: restricted worker process boundary]
+    W[Disposable parser worker\nAppContainer + Job Object proposed]
+  end
+  IPC[[Bounded IPC\nrequest ID + digest + response schema]]
+  CUR[Current hash and lightweight checks]
+  RES[Coordinator validates and combines statuses]
+  EV[(SQLite evidence database)]
+  DL[(Decision log / hash chain)]
+  OUT[Operator output]
+
+  OP -->|arguments / request| CO
+  CFG -->|validated settings| CO
+  FS -->|open by coordinator; read bytes| CO
+  CO -->|current Phase 2 path| CUR
+  CUR -->|current findings/status| RES
+  CO -.->|copy bytes from opened source handle; hash exact staged bytes| ST
+  ST -.->|read-only brokered input| W
+  CO -.->|request ID, expected digest, bounded request| IPC
+  W -.->|bounded typed response, worker digest| IPC
+  IPC -.->|response bytes| RES
+  RES -->|validated finding/status| EV
+  RES -->|validated decision event| DL
+  EV --> OUT
+  DL --> OUT
+  CO --> OUT
 ```
 
-## Current flow notes
+## Flow semantics
 
-1. The operator controls invocation and local configuration.
-2. The host file system supplies attacker-controlled path names, metadata, and bytes. Traversal and file checks execute in the current process.
-3. Current hashing/lightweight checks produce findings; evidence is stored locally in SQLite and the decision log. The console reports status.
-4. Existing file-size/hash/time controls are application checks. There is no isolated parser process, OS memory cap, or scan-wide traversal budget.
+1. The coordinator receives untrusted paths and opens the source itself. Path lookup ends at this boundary; the worker is never allowed to resolve the user's original path. Current Phase 2 checks remain on their existing branch.
+2. Proposed preferred transport is a private staged copy produced by reading the already-open source handle. The coordinator hashes the exact bytes written to staging, flushes/closes its write handle, then grants the worker read access to that per-job object. The worker independently hashes the bytes it consumes and returns that digest with the request ID.
+3. The coordinator accepts parse output only if the request ID matches, the worker digest equals the coordinator's staging digest, the response schema and size are valid, and status is complete. Any mismatch or partial copy/read returns failed/incomplete and is not a clean result.
+4. The coordinator alone writes evidence and decision records. The worker has no DB/log path, no write channel to those stores, no arbitrary output path, and no remediation interface.
+5. Output distinguishes complete, incomplete, and failed analysis. A worker failure cannot silently disappear or become a clean outcome.
 
-## Proposed flow notes (not implemented)
+## Source mutation and identity limits
 
-The coordinator should resolve/open an input and calculate a digest, then give a worker only a bounded read-only input channel. Worker response should be versioned, schema-validated, size-limited, and bound to the input digest. The worker must not choose paths, write evidence, or make remediation decisions. Worker timeout/crash/malformed output yields `incomplete` or `failed`, never a clean result. Data staging, ACLs, and cleanup need an approved design.
+Opening the source once prevents later path replacement from redirecting the coordinator's read to a different path target. A rename/replacement of that path after open does not change the opened handle. Hardlinks refer to the same underlying file object; mutations through another link can still occur while bytes are copied. The staged byte sequence and its digest bind exactly what the worker parses, even if it is not a coherent point-in-time source snapshot.
+
+The coordinator records file identity/size/last-write metadata before and after staging and treats observed changes, short reads, or read errors as incomplete. Metadata checks cannot prove that no in-place mutation occurred on every filesystem. If stronger source-snapshot semantics are required, use a supported filesystem snapshot or an approved exclusive/locking mechanism; do not claim that ordinary staging makes the source immutable. Worker digest mismatch always fails closed.

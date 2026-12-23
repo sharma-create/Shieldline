@@ -1,36 +1,53 @@
 # ADR 0004: Secure Parser Worker Architecture
 
-- **Status:** Proposed — product-owner review required before implementation
-- **Date:** 2026-12-23
-- **Scope:** Future complex parsers; current Phase 2 lightweight checks remain unchanged.
+- **Status:** Conditionally approved design; implementation approval still required
+- **Date:** 2026-12-23; updated 2026-12-24 after architecture review
+- **Scope:** Future complex parsers; current Phase 2 behavior remains unchanged.
 
 ## Context
 
-Parsing attacker-controlled file bytes in the CLI process exposes the invoking user's authority and shares its memory/availability boundary. Existing per-file size/hash/time guards do not provide OS-enforced parser CPU or memory isolation. Adding complex parsers without a worker boundary would expand the impact of parser vulnerabilities and resource exhaustion.
+Parsing attacker-controlled file bytes in the CLI process shares the invoking user's privilege and resource boundary. Existing application-level file/time guards are not an OS-enforced parser CPU or memory boundary. Review requires a clear binding between parsed bytes and coordinator digest, Windows process setup/containment, an actual data-flow model, evidence-integrity terminology, and justified initial resource policy.
 
 ## Proposed decision
 
-Use a coordinator-owned, disposable worker per file as the initial design. The coordinator opens/identifies and hashes the exact bounded input, supplies read-only bytes through a reviewed handle or private staging mechanism, and retains authority over status and evidence. Worker candidate isolation is a restricted Windows AppContainer/token with no network capabilities plus Job Object limits. The worker returns a bounded, versioned, digest-bound response. Any setup, protocol, timeout, crash, resource, or correlation failure is incomplete/failed. No unrestricted fallback.
+Use a disposable worker per file, initially one worker at a time. Coordinator opens the source once and copies from that handle to a private per-job staged byte snapshot. Coordinator hashes the exact bytes written; worker independently hashes bytes consumed and returns digest, byte count, request ID, and bounded findings. Coordinator accepts only matching digest/count/request and valid complete status. Any mismatch, observed mutation, short read, timeout, setup/limit/protocol/cleanup failure is failed/incomplete. The worker never receives or resolves the original path and never writes evidence.
 
-The input transport choice remains open pending prototype evidence: duplicated read-only handle versus private staged copy. Archive extraction and nested parsing are excluded. No parser is implemented by this ADR.
+The stage is created with a restrictive per-job DACL and no shared writable handle after completion. Path replacement after source open cannot redirect the source handle. A hardlink or other writer can mutate source bytes during staging; identity/size/last-write checks catch observable changes, but ordinary staging cannot prove a coherent point-in-time source snapshot. It does ensure the worker parses the exact staged sequence identified by the digest. A controlled read-only handle is an alternative, but allows the same underlying file object to be mutated through hardlinks unless source snapshot/locking is proven. Do not claim coherent source snapshot semantics without such proof.
 
-## Alternatives considered
+## Windows enforcement sequence
 
-- **In-process parser:** rejected for complex hostile formats because it shares coordinator privilege and process resource limits.
-- **Persistent worker pool:** deferred. It may reduce startup cost but retains state across hostile inputs and makes cross-job contamination harder to reason about.
-- **One process per file:** proposed first. It isolates state and teardown at the cost of startup overhead.
-- **Private staged copy:** simple and bounded for a worker, but adds I/O, disk/ACL/cleanup risk and requires explicit source-to-copy identity semantics.
-- **Handle-based input:** minimizes duplicate storage and can preserve object identity, but Windows handle passing/access semantics must be proven and constrained.
-- **Container/VM-only isolation:** not selected as a baseline because availability, packaging, and deployment requirements are unknown; can be revisited if AppContainer plus job controls do not meet the threat model.
+1. Create a dedicated AppContainer profile with no network capabilities; set explicit ACLs for stage read and only required executable/runtime resources. Deny source, unrelated profile files, database/log, and arbitrary writes.
+2. Prepare `STARTUPINFOEX` with AppContainer security capabilities and an explicit handle list; set handle inheritance false and pass only required stage/IPC handles.
+3. Create the worker suspended with extended startup info. Configure Job Object limits before assignment: active process count one, no breakaway, kill-on-job-close, process/job memory ceilings, and job CPU-time ceiling.
+4. Assign the suspended worker to the job, verify token/AppContainer and job membership, then resume. Any failure before resume terminates the suspended process and returns incomplete; no unrestricted fallback.
+5. Enforce an independent coordinator wall watchdog; on timeout terminate job, wait for exit, close handles, and remove stage. One worker/job per input; no pool.
 
-## Trade-offs and consequences
+These controls are defense in depth, not a complete sandbox guarantee. Job limits available/enforced by each supported Windows build, network denial, handle policy, runtime access, process-tree containment, and teardown must be actively tested. Required controls unavailable means parser execution is disabled.
 
-- Better containment requires platform-specific launch and access-control code and supported-build testing.
-- Resource caps may reject legitimate large/complex files; rejected work must be reported as incomplete, never clean.
-- Per-job limits need scan-wide aggregate budgets to avoid worker multiplication attacks.
-- AppContainer and Job Objects provide useful OS primitives but are not a complete guarantee against kernel/OS compromise.
-- Existing Phase 2 code and results remain the compatibility baseline; the worker must not change its behavior before approval and parity testing.
+## Initial resource policy
 
-## Approval gate
+Use the proposed interactive profile from `RESOURCE_EXHAUSTION_ANALYSIS.md`: 256 MiB input; 512 MiB worker memory; 25 seconds worker CPU and 30 seconds wall time per file; one active worker; 1 MiB IPC response; 256 findings per file; 15-minute aggregate scan; 256 MiB staging; 30 worker-eligible files per scan. The input/time ceilings align with current 256 MiB/30-second settings; memory gives a bounded two-times-input working allowance without archives; remaining caps bound aggregate exposure and output. These are provisional pilot limits and require representative benign/adversarial measurements before implementation acceptance. Over-limit work is incomplete, never silently truncated or clean.
 
-Before implementation, product owner reviews the STRIDE model, DFD, attack surface, trust boundaries, resource budget policy, and acceptance criteria. After approval, implementation must prove isolation and failure semantics on each supported Windows target and keep the existing test suite green. Malware detection, quarantine, and automatic remediation remain outside this ADR.
+## Evidence integrity decision
+
+The worker digest protects byte-to-result binding, not persistent evidence from a local actor. SQLite integrity checks and decision-log hash chains provide limited tamper detection; append-only triggers provide application-level tamper resistance, not resistance to same-user/admin replacement. There is no external trusted checkpoint, so no externally verifiable tamper evidence is claimed. External anchoring is deferred to a future evidence-design decision.
+
+## Alternatives
+
+- **In-process parser:** rejected for complex hostile formats; no privilege/resource separation.
+- **Persistent pool:** deferred; reduces launch cost but retains state across hostile inputs.
+- **Controlled read-only source handle:** avoids stage I/O and retains object identity but concurrent writers/hardlinks can mutate the same object during parse; handle rights/transfer must be proven.
+- **Private immutable stage:** selected as initial proposal because closed stage bytes are stable and digest-addressable; costs disk I/O and cannot prove source point-in-time coherence while copying.
+- **Container/VM only:** not baseline due deployment/support uncertainty; revisit if AppContainer/job controls fail requirements.
+
+## Verification plan
+
+- Assert worker token/AppContainer identity, job membership before first instruction, one-process/no-breakaway behavior, memory/time limits, and kill-on-close.
+- Test DNS, loopback, TCP/UDP outbound attempts and unrelated-file/DB/log read/write attempts; expected accesses succeed only for stage and required runtime.
+- Replace source path, rename source, mutate through a hardlink during staging, mutate source after staging, inject short reads, and tamper with staged input. Verify digest equality or explicit incomplete/failure.
+- Test child-process attempt, IPC flood, malformed/stale response, worker crash, timeout, OOM, ACL failure, unsupported OS enforcement, and cleanup failure.
+- Test each resource threshold below/at/above; measure peak memory/CPU/time/disk and preserve Phase 2 test coverage and behavior.
+
+## Approval gate and exclusions
+
+This revision records conditional architecture approval only. Product owner must approve the detailed byte identity contract and proposed budget before worker implementation. Until then, no parser worker or complex parser is to be implemented. No malware detection, archive extraction, quarantine, or remediation is included. Existing Phase 2 baseline is unchanged.
