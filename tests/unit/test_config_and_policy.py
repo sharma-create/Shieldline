@@ -15,10 +15,14 @@ GOOD = {
 
 class ConfigTests(unittest.TestCase):
     def test_defaults_load(self):
-        with mock.patch.dict(os.environ, {}, clear=True):
+        # Keep an explicit home directory when clearing configuration overrides.
+        # On Windows pathlib.Path.home() depends on USERPROFILE; clearing the
+        # whole environment otherwise fails before configuration can be tested.
+        home = Path.home()
+        with mock.patch.dict(os.environ, {"HOME": str(home), "USERPROFILE": str(home)}, clear=True):
             cfg = load_config()
         self.assertEqual(cfg.thresholds.bands[-1].max, 100)
-        self.assertTrue(cfg.data_dir.is_absolute())
+        self.assertEqual(cfg.data_dir, home / ".endpointguard")
 
     def test_env_data_dir_override(self):
         with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"ENDPOINTGUARD_DATA_DIR": d}):
