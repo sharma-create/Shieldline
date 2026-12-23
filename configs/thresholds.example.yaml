@@ -1,0 +1,16 @@
+# DECISION POLICY. Kept separate from features and models on purpose.
+# !! PROVISIONAL: these values are NOT validated. They must be tuned and
+# !! justified experimentally in Phase 13 before any claim is made.
+policy_version: "0.1-provisional"
+bands:                      # ascending, contiguous, must end at 100
+  - {level: SAFE,       max: 20}
+  - {level: LOW,        max: 40}
+  - {level: SUSPICIOUS, max: 60}
+  - {level: HIGH,       max: 80}
+  - {level: CRITICAL,   max: 100}
+actions:                    # conservative: auto-quarantine only at CRITICAL
+  SAFE: ALLOW
+  LOW: ALLOW
+  SUSPICIOUS: WARN
+  HIGH: WARN
+  CRITICAL: QUARANTINE

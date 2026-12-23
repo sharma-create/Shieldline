@@ -1,0 +1,10 @@
+__pycache__/
+*.egg-info/
+.venv/
+data/*
+!data/.gitkeep
+# NEVER commit malware samples, quarantine vaults, or evidence databases
+*.sample
+*.quarantine
+*.db
+*.evtx

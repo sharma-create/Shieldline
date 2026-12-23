@@ -1,0 +1,12 @@
+# Default runtime configuration. Override with a file pointed to by
+# ENDPOINTGUARD_CONFIG, or individual paths via ENDPOINTGUARD_DATA_DIR.
+paths:
+  data_dir: null            # null -> ~/.endpointguard (never hard-coded elsewhere)
+logging:
+  level: INFO
+  json: true
+scanner:
+  # Two DIFFERENT limits:
+  max_file_size_mb: 256     # CONTENT-ANALYSIS limit: above this only bounded header checks run
+  max_hash_size_mb: 1024    # HASHING limit: above this the file is not hashed (scan = incomplete)
+  analysis_timeout_s: 30    # wall-clock budget per file for hashing + analysis
