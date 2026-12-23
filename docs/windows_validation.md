@@ -1,7 +1,8 @@
-# Validating Phase 2 on Windows
+# Windows Validation — Completed for the Available Configuration
 
-Nothing in this project has been executed on Windows by its authors. Run these in PowerShell
-(Python 3.10+; use an ordinary, NON-admin user for the permission tests):
+Windows validation has been completed for the one available configuration documented below. The
+following historical procedure is retained for repeat validation on additional targets (Python 3.10+;
+use an ordinary, NON-admin user for permission tests):
 
 ```powershell
 python -m venv .venv ; .\.venv\Scripts\Activate.ps1
@@ -36,7 +37,7 @@ python -X dev -W error -m unittest discover -s tests -t .
 ```
 Run once as root and once as an unprivileged user (two permission tests are skipped for root).
 
-## Verified Windows results (Codex review correction, 2026-12-23)
+## Completed Windows results (Codex review correction, 2026-12-23)
 
 The OS identity was checked with the `winver` dialog, PowerShell `Get-ComputerInfo`, and `systeminfo`:
 

@@ -45,8 +45,8 @@ The new [technical debt register](TECHNICAL_DEBT.md) tracks these items and the 
 
 - `2c77d3a` — original hardened Phase 2 baseline, preserved unchanged.
 - `1505d2c` — Milestone 1 OS correction and validation documentation.
-- SQLite fix and regression tests are isolated in the current follow-up commit.
+- `ea13b6bd20af8262e15eaa99e48e07597b41c57d` (`ea13b6b`) — SQLite WAL initialization fix and regression tests.
 
 ## Milestone 1 completion
 
-Windows identity, filesystem checks, test-runner coverage, and the concurrent SQLite initialization issue have been documented and tested. No malware detection, quarantine, or automatic remediation was added. **Milestone 2 has not started; wait for product-owner approval before beginning it.**
+Windows identity, filesystem checks, test-runner coverage, and the concurrent SQLite initialization issue have been documented and tested. No malware detection, quarantine, or automatic remediation was added. Milestone 1 was approved by the product owner. Milestone 2 design documents were subsequently prepared; parser isolation implementation remains pending its separate product-owner review.
