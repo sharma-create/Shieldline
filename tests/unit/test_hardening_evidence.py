@@ -1,5 +1,5 @@
 """Evidence-store and decision-log hardening tests."""
-import contextlib, io, json, os, sqlite3, subprocess, sys, tempfile, threading, unittest
+import contextlib, io, json, os, sqlite3, subprocess, sys, tempfile, threading, time, unittest
 from pathlib import Path
 from unittest import mock
 
@@ -31,6 +31,53 @@ class StoreBase(unittest.TestCase):
     @staticmethod
     def mk(store, entity="file:sha256:ab", title="t"):
         return Finding(store.next_id(), entity, "t.src", "static", title, {"k": 1}, 5)
+
+
+class WalModeTests(unittest.TestCase):
+    @staticmethod
+    def mode_cursor(value):
+        cursor = mock.Mock()
+        cursor.fetchone.return_value = (value,)
+        return cursor
+
+    def test_existing_wal_mode_is_not_reconfigured(self):
+        conn = mock.Mock()
+        conn.execute.return_value = self.mode_cursor("wal")
+        store_mod._ensure_wal_mode(conn)
+        conn.execute.assert_called_once_with("PRAGMA journal_mode")
+
+    def test_transient_lock_retries_then_observes_other_initializer(self):
+        conn = mock.Mock()
+        conn.execute.side_effect = [
+            self.mode_cursor("delete"),
+            sqlite3.OperationalError("database is locked"),
+            self.mode_cursor("wal"),
+        ]
+        with mock.patch.object(store_mod.time, "sleep") as sleep:
+            store_mod._ensure_wal_mode(conn)
+        self.assertEqual(conn.execute.call_count, 3)
+        sleep.assert_called_once()
+
+    def test_wal_retry_is_bounded(self):
+        conn = mock.Mock()
+        conn.execute.side_effect = [
+            self.mode_cursor("delete"),
+            sqlite3.OperationalError("database is locked"),
+        ]
+        with mock.patch.object(store_mod, "BUSY_TIMEOUT_S", 0):
+            with self.assertRaisesRegex(sqlite3.OperationalError, "timed out enabling WAL"):
+                store_mod._ensure_wal_mode(conn)
+        self.assertEqual(conn.execute.call_count, 2)
+
+    def test_non_lock_errors_are_not_retried(self):
+        conn = mock.Mock()
+        conn.execute.side_effect = [
+            self.mode_cursor("delete"),
+            sqlite3.OperationalError("disk I/O error"),
+        ]
+        with self.assertRaisesRegex(sqlite3.OperationalError, "disk I/O error"):
+            store_mod._ensure_wal_mode(conn)
+        self.assertEqual(conn.execute.call_count, 2)
 
 
 class PersistenceTests(StoreBase):
@@ -98,15 +145,69 @@ class ConcurrencyTests(StoreBase):
 
     def test_unique_ids_separate_connections_same_file(self):
         out, errors = [], []
+        barrier = threading.Barrier(8)
         def work():
             try:
+                barrier.wait(timeout=10)
                 with EvidenceStore(self.db) as s:
                     out.extend(s.next_id() for _ in range(40))
+                    f = self.mk(s, entity="file:sha256:first-init")
+                    s.add_finding(f)
             except Exception as exc:
                 errors.append(exc)
         ts = [threading.Thread(target=work) for _ in range(8)]
         [t.start() for t in ts]; [t.join() for t in ts]
         self.assertEqual(errors, []); self.assertEqual(len(set(out)), 320)
+        with EvidenceStore(self.db) as s:
+            self.assertEqual(s.count(), 8)
+        raw = sqlite3.connect(self.db)
+        try:
+            self.assertEqual(raw.execute("PRAGMA journal_mode").fetchone()[0].lower(), "wal")
+            self.assertEqual(raw.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+        finally:
+            raw.close()
+
+    def test_concurrent_first_time_initialization_across_processes(self):
+        release = self.d / "release-init"
+        ready = [self.d / f"ready-{i}" for i in range(4)]
+        code = """
+import sys, time
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from endpointguard.evidence import EvidenceStore
+from endpointguard.core.schemas import Finding
+
+db, release, ready = map(Path, sys.argv[2:5])
+ready.touch()
+deadline = time.monotonic() + 10
+while not release.exists():
+    if time.monotonic() > deadline:
+        raise TimeoutError("release timeout")
+    time.sleep(0.005)
+with EvidenceStore(db) as store:
+    evidence_id = store.next_id()
+    store.add_finding(Finding(evidence_id, "file:sha256:proc-init", "test", "static", "init", {}, 0))
+    print(evidence_id)
+"""
+        procs = [subprocess.Popen([sys.executable, "-c", code, SRC, str(self.db), str(release), str(ready[i])],
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                 for i in range(len(ready))]
+        deadline = time.monotonic() + 10
+        while not all(path.exists() for path in ready) and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertTrue(all(path.exists() for path in ready), "workers did not reach startup barrier")
+        release.touch()
+        outputs = [p.communicate(timeout=30) for p in procs]
+        self.assertEqual([p.returncode for p in procs], [0] * len(procs), outputs)
+        ids = [stdout.strip() for stdout, _ in outputs]
+        self.assertEqual(len(set(ids)), len(ready))
+        with EvidenceStore(self.db) as s:
+            self.assertEqual(s.count(), len(ready))
+        raw = sqlite3.connect(self.db)
+        try:
+            self.assertEqual(raw.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+        finally:
+            raw.close()
 
     def test_unique_ids_across_processes(self):
         code = ("import sys; sys.path.insert(0, sys.argv[1]); from endpointguard.evidence import EvidenceStore\n"

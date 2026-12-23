@@ -1,0 +1,16 @@
+# Technical Debt Register
+
+Updated: 2026-12-23, Milestone 1 final verification.
+
+| ID | Area | Status | Evidence / current handling | Remaining work |
+|---|---|---|---|---|
+| TD-001 | SQLite first-time WAL initialization | Fixed; monitor | `EvidenceStore` reads current journal mode and applies bounded retry with exponential backoff for transient `BUSY`/`LOCKED`. 100 host thread-stress rounds and 10 synchronized four-process rounds passed; database integrity was checked every round. | Revalidate on supported Windows configurations and storage types. Initialization fails closed after 30 seconds if WAL cannot be enabled. |
+| TD-002 | Windows symlink/reparse behavior | Open | Junction handling was manually checked and skipped without traversal. Symlink creation was unavailable because privilege/Developer Mode was not enabled. | Run symlink swap and dangling-link cases in a permitted non-admin Developer Mode setup. |
+| TD-003 | OneDrive Files On-Demand placeholders | Open | No placeholder was available on the validation host. | Test placeholder and reparse behavior if OneDrive is in the support scope. |
+| TD-004 | Windows platform breadth | Open | Verified only on Windows 11 Home Single Language 26H2 build 26300.10251, General Availability Channel, Python 3.13.5. | Select supported Windows 10/11 editions and repeat the validation matrix on each. |
+| TD-005 | POSIX-only scanner coverage | Open | Ten test cases skip on this Windows host for FIFO, `/proc`, chmod, `O_NOFOLLOW`, symlink privilege, or invalid Windows filename reasons. | Retain Linux CI coverage and keep every platform skip visible in reports. |
+| TD-006 | Parser isolation and resource boundaries | Open | Parsing is bounded in-process; there is no OS sandbox or memory-limited parser worker. | Address in Milestone 2 before adding complex parsers. |
+| TD-007 | Filesystem race boundaries | Open | Final-component checks narrow races; parent directory swaps and hardlink swaps remain outside the current guarantee. | Threat-model and test these paths before broadening support claims. |
+| TD-008 | Decision-log anchoring | Open | Hash chain detects interior edits but has no externally anchored head; complete rewrite or tail deletion can evade detection. | Decide whether an external checkpoint is warranted in the evidence milestone. |
+
+TD-001 is fixed in the implementation commit following baseline `2c77d3a`; the remaining entries are limitations, not claims of implemented protection.

@@ -18,6 +18,7 @@ import json
 import os
 import sqlite3
 import threading
+import time
 from pathlib import Path
 from typing import Iterable
 
@@ -25,6 +26,52 @@ from ..core.schemas import Finding, SchemaError
 
 SCHEMA_USER_VERSION = 1
 BUSY_TIMEOUT_S = 30
+WAL_RETRY_INITIAL_S = 0.005
+WAL_RETRY_MAX_S = 0.1
+
+
+def _is_transient_lock(exc: sqlite3.OperationalError) -> bool:
+    """Return whether SQLite reports a retryable busy/locked condition."""
+    code = getattr(exc, "sqlite_errorcode", None)
+    if isinstance(code, int):
+        primary = code & 0xFF
+        if primary in (getattr(sqlite3, "SQLITE_BUSY", 5), getattr(sqlite3, "SQLITE_LOCKED", 6)):
+            return True
+    message = str(exc).lower()
+    return "locked" in message or "busy" in message
+
+
+def _ensure_wal_mode(conn: sqlite3.Connection) -> None:
+    """Enable persistent WAL mode once, retrying concurrent initialization.
+
+    SQLite's journal-mode transition can return BUSY/LOCKED immediately even
+    when the connection has a busy timeout. Other constructors may be doing
+    the same one-time transition, so inspect the persisted mode and retry only
+    this idempotent setup operation within a fixed deadline.
+    """
+    deadline = time.monotonic() + BUSY_TIMEOUT_S
+    delay = WAL_RETRY_INITIAL_S
+    last_mode: str | None = None
+    while True:
+        try:
+            current = str(conn.execute("PRAGMA journal_mode").fetchone()[0]).lower()
+            if current == "wal":
+                return
+            last_mode = str(conn.execute("PRAGMA journal_mode=WAL").fetchone()[0]).lower()
+            if last_mode == "wal":
+                return
+        except sqlite3.OperationalError as exc:
+            if not _is_transient_lock(exc):
+                raise
+            last_mode = str(exc)
+
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise sqlite3.OperationalError(
+                f"timed out enabling WAL mode after concurrent initialization; last result: {last_mode}"
+            )
+        time.sleep(min(delay, remaining))
+        delay = min(delay * 2, WAL_RETRY_MAX_S)
 
 
 class EvidenceError(RuntimeError):
@@ -43,7 +90,7 @@ class EvidenceStore:
             if ver not in (0, SCHEMA_USER_VERSION):
                 raise EvidenceError(f"unsupported evidence DB schema version {ver}")
             if str(path) != ":memory:":
-                self._conn.execute("PRAGMA journal_mode=WAL")
+                _ensure_wal_mode(self._conn)
             self._conn.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS id_seq (n INTEGER PRIMARY KEY AUTOINCREMENT);

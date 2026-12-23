@@ -45,19 +45,22 @@ The OS identity was checked with the `winver` dialog, PowerShell `Get-ComputerIn
 - `systeminfo`: `Microsoft Windows 11 Home Single Language`, `10.0.26300`, build 26300.
 - Environment: Python 3.13.5, standard non-administrator account.
 - `Get-ComputerInfo.WindowsProductName` and `HKLM\...\CurrentVersion\ProductName` returned the stale label `Windows 10 Home Single Language`; this conflicts with `winver`, `Get-ComputerInfo.OsName`, and `systeminfo`. The report uses the mutually consistent Windows 11 identity and records the stale field rather than relying on it.
+- **Release channel:** Microsoft lists build 26300.10251 as a Windows 11 26H2 **General Availability Channel** update. The local Windows Insider `UI\Selection` and `Account` keys are absent, and the `Applicability` values are empty; no local Insider enrollment was found. See [Microsoft's Windows 11 release information](https://learn.microsoft.com/en-us/windows/release-health/windows11-release-information).
 
-After the test-only default-home fixture correction:
+After the test-only default-home fixture correction and SQLite WAL initialization fix:
 
-- `python -m pytest -q -rs`: **134 passed, 10 skipped, 1,109 subtests passed**.
-- `python -X dev -W error -m unittest discover -s tests -t .`: **Ran 144 tests; OK (skipped=10)**.
+- `python -m pytest -q -rs`: **139 passed, 10 skipped, 1,109 subtests passed**.
+- `python -X dev -W error -m unittest discover -s tests -t .`: **Ran 149 tests; OK (skipped=10)**.
 
-These runners execute the same test modules and test methods. Pytest reports 134 passing test items plus 10 skipped items; unittest reports 144 discovered test methods, including the 10 skipped methods. The 1,109 `subTest` cases are reported separately by pytest and are nested case variations inside those methods, not an extra 1,109 top-level tests. The two summary counts are therefore consistent, not different coverage totals.
+These runners execute the same test modules and test methods. Pytest reports 139 passing test items plus 10 skipped items; unittest reports 149 discovered test methods, including the 10 skipped methods. The 1,109 `subTest` cases are reported separately by pytest and are nested case variations inside those methods, not an extra 1,109 top-level tests. The two summary counts are therefore consistent, not different coverage totals.
 
 ### SQLite initialization lock investigation
 
-The concurrency test was repeated eight times in the Codex sandbox: it failed in **8/8** runs. Repeating the same eight-thread `EvidenceStore` initialization against the host temp filesystem failed in **3/8** runs. The exception traceback identifies `src/endpointguard/evidence/store.py` at `PRAGMA journal_mode=WAL` during concurrent store initialization. The likely cause is multiple connections racing to switch a new database into WAL mode; `sqlite3.connect(timeout=30)` does not prevent this pragma from immediately returning `database is locked` in these runs. This is a reproducible SQLite initialization race, not merely a sandbox artifact. The production code is intentionally unchanged in this review correction; initialization serialization or a bounded retry around the WAL transition needs a separate fix and regression test.
+Before the fix, the concurrency test failed in **8/8** sandbox runs and **3/8** equivalent host-temp runs. The traceback identified `PRAGMA journal_mode=WAL` during concurrent store initialization. Constructors raced to switch a new database from its default journal mode into WAL; `sqlite3.connect(timeout=30)` did not stop the pragma from returning `database is locked` immediately. This was a reproducible initialization race, not merely a sandbox artifact.
 
-The full host suite passed in the two recorded runs above, but that does not clear the intermittent initialization race. Treat concurrent first-time store creation as a known limitation until fixed.
+`EvidenceStore` now checks the persisted journal mode first and skips the transition when the database is already in WAL mode. Concurrent first-time transitions retry transient busy/locked outcomes with exponential backoff capped at 100 ms and a 30-second deadline. Other SQLite errors still fail immediately; failure to establish WAL before the deadline raises `EvidenceError` and does not fall back to a different journal mode.
+
+After the fix, the synchronized thread and process regression tests pass. **100/100 host stress rounds** each opened a new DB through 8 simultaneous connections, wrote 8 findings with unique IDs, and verified WAL mode plus `PRAGMA integrity_check = ok`. **10/10 process stress rounds** each started 4 synchronized processes against a fresh DB and verified unique IDs, persisted findings, and database integrity. The full suites passed with the totals above. The concurrent decision-log test also passed and verified 90 records in a valid hash chain.
 
 ### Manual platform checks and coverage gaps
 
@@ -80,7 +83,7 @@ The 10 skipped test cases remain explicit: POSIX FIFO, `/proc`, chmod, and `O_NO
 
 | Platform/configuration | Status | Evidence / gaps |
 |---|---|---|
-| Windows 11 Home Single Language 26H2 build 26300.10251, Python 3.13.5, non-admin | Partially validated | Full test suite passes in two runs; junction, ADS, NUL, long path, and bidi-name checks performed. Symlink and OneDrive placeholder unavailable. SQLite WAL initialization race reproduced intermittently. |
+| Windows 11 Home Single Language 26H2 build 26300.10251, General Availability Channel, Python 3.13.5, non-admin | Partially validated | Full test suites pass; WAL race fixed and stress-tested. Junction, ADS, NUL, long path, and bidi-name checks performed. Symlink and OneDrive placeholder unavailable. |
 | Windows 10 editions/builds | Not validated | Earlier report incorrectly labeled this host Windows 10; no Windows 10 run has been performed. |
 | Other Windows 11 editions/builds | Not validated | No run on those configurations. |
 | Linux | Prior result only | Handoff reports 142 passed and 2 skipped; not rerun here. |

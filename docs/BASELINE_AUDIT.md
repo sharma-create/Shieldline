@@ -8,9 +8,9 @@
 
 The hardened Phase 2 code is present and implements a local, read-only file identifier: bounded hashing, shallow format inspection, filename/extension observations, and evidence persistence. It does not implement malware detection, validated risk scoring, runtime monitoring, quarantine, or a production UI. The `classify` command maps an arbitrary supplied score through provisional policy; it is not a detector. The modules for Watchdog, correlation, quarantine, AI explanation, and ML are placeholders.
 
-OS identity was corrected after review. `winver`, `Get-ComputerInfo.OsName`, and `systeminfo` identify **Windows 11 Home Single Language 26H2 build 26300.10251**. `Get-ComputerInfo.WindowsProductName` and the registry ProductName field misleadingly say Windows 10. Tests ran as a non-administrator with Python 3.13.5. After a test-only portability fix, pytest reported **134 passed, 10 skipped, and 1,109 subtests passed**; unittest reported **144 tests run, OK, 10 skipped**. Junction, ADS, NUL, long-path, and bidi filename checks were performed. Symlink and OneDrive placeholder validation remain unavailable. See `docs/windows_validation.md` for details. This is one Windows configuration, not general Windows support.
+OS identity was corrected after review. `winver`, `Get-ComputerInfo.OsName`, and `systeminfo` identify **Windows 11 Home Single Language 26H2 build 26300.10251**, General Availability Channel. `Get-ComputerInfo.WindowsProductName` and the registry ProductName field misleadingly say Windows 10. Tests ran as a non-administrator with Python 3.13.5. After test portability and SQLite WAL initialization fixes, pytest reported **139 passed, 10 skipped, and 1,109 subtests passed**; unittest reported **149 tests run, OK, 10 skipped**. Junction, ADS, NUL, long-path, and bidi filename checks were performed. Symlink and OneDrive placeholder validation remain unavailable. See `docs/windows_validation.md` for details. This is one Windows configuration, not general Windows support.
 
-No production implementation code was changed. Milestone 1 made a test-only portability correction in `tests/unit/test_config_and_policy.py` and added the Windows results to `docs/windows_validation.md` and `docs/MILESTONE_1_REPORT.md`.
+The Phase 2 baseline remains preserved in Git commit `2c77d3a`. Separate follow-up commits contain a test-only Windows portability correction, the SQLite WAL initialization fix and regression tests, and the validation/technical-debt reports. No malware detection or response behavior was added.
 
 ## Current capabilities
 
@@ -55,16 +55,16 @@ Defaults are packaged under `src/endpointguard/core/config/defaults/`; example c
 
 Environment: Windows PowerShell, **Python 3.13.5**, 64-bit Windows package wheels. Dependencies were installed using `python -m pip install -e ".[dev]"` from the declared project metadata. Installed versions reported by pip: PyYAML 6.0.5 and pytest 9.2.0.
 
-- Final pytest after the test-only home-path correction: **134 passed, 10 skipped, 1,109 subtests passed**.
-- Final unittest (`python -X dev -W error -m unittest discover -s tests -t .`): **144 tests ran, OK, 10 skipped**.
-- The counts agree: both run the same top-level test methods; pytest shows 134 passed + 10 skipped while unittest shows 144 discovered methods with 10 skipped. Pytest also reports 1,109 nested `subTest` cases separately.
-- SQLite locking investigation: the separate-connection constructor test failed in 8/8 repeated sandbox runs and 3/8 repeated host-temp runs. Tracebacks locate the failure at `PRAGMA journal_mode=WAL` during concurrent initialization. This is an intermittent product risk, not just a sandbox artifact.
+- Final pytest after the WAL race fix: **139 passed, 10 skipped, 1,109 subtests passed**.
+- Final unittest (`python -X dev -W error -m unittest discover -s tests -t .`): **149 tests ran, OK, 10 skipped**.
+- The counts agree: both run the same top-level methods; pytest shows 139 passed + 10 skipped while unittest shows 149 discovered methods with 10 skipped. Pytest also reports nested `subTest` cases separately.
+- Before the fix, concurrent first-time store initialization failed in 8/8 sandbox runs and 3/8 host-temp runs at `PRAGMA journal_mode=WAL`. After the fix, the synchronized thread and multiprocess regressions pass, 100 host thread-stress rounds and 10 four-process stress rounds pass, and each stress database passes `PRAGMA integrity_check`.
 
 The skipped tests are chiefly POSIX-only features (`O_NOFOLLOW`, FIFO, `/proc`, chmod permissions) or Windows symlink creation unavailable without suitable privileges/Developer Mode. Full skip reasons are printed by `pytest -rs`.
 
 ## Platform support
 
-This audit executed the suite on one Windows 11 Home Single Language 26H2 build 26300.10251 environment and ran selected manual filesystem checks. Junction, ADS, reserved-device, long-path, and bidi-name cases were checked; symlink creation and OneDrive placeholders were unavailable. SQLite WAL initialization remains intermittently locked during concurrent first-time store creation. Other Windows configurations and Unicode normalization remain unexamined. No general Windows support claim is justified.
+This audit executed the suite on one Windows 11 Home Single Language 26H2 build 26300.10251 General Availability Channel environment and ran selected manual filesystem checks. Junction, ADS, reserved-device, long-path, and bidi-name cases were checked; symlink creation and OneDrive placeholders were unavailable. Concurrent WAL initialization now has bounded retry and passed the stated stress checks. Other Windows configurations and Unicode normalization remain unexamined. No general Windows support claim is justified.
 
 ## Security controls and limits
 
@@ -79,7 +79,7 @@ Repository hygiene: `.gitignore` excludes data contents, databases, samples, qua
 ### Milestone 1 disposition
 
 1. The `test_defaults_load` fixture now supplies an explicit home path while clearing configuration overrides. The assertion checks the expected default directory. This is a test-only portability correction.
-2. The SQLite lock is reproducible both in the sandbox and on host temp storage. `PRAGMA journal_mode=WAL` races during concurrent store initialization. No production code was changed; a separate fix should serialize initialization or retry the transition and add a regression test.
+2. The SQLite lock at `PRAGMA journal_mode=WAL` was reproducible both in the sandbox and on host temp storage. The constructor now checks persisted mode and uses bounded exponential retry for transient busy/locked errors. Thread/process regressions, 100 host stress rounds, database integrity checks, and decision-log hash-chain tests pass.
 3. OS identity is Windows 11 Home Single Language 26H2 build 26300.10251; prior Windows 10 label was wrong and came from stale product-name metadata.
 4. Manual validation is partial: symlink creation required privilege/Developer Mode and was unavailable; OneDrive Files On-Demand was unavailable. The validation report records POSIX and Windows-specific skipped tests.
 
@@ -87,7 +87,7 @@ Repository hygiene: `.gitignore` excludes data contents, databases, samples, qua
 
 1. Confirm first Windows versions/editions to support. This run only covered Windows 11 Home Single Language 26H2 build 26300.10251.
 2. Decide CLI-only versus a future desktop UI, offline-only versus optional hash-only reputation, local-only versus managed devices, retention/data collection, and whether ML is justified after a validated dataset exists.
-3. Keep changes incremental and review this Milestone 1 report before starting Milestone 2.
+3. Review the final Milestone 1 report and technical debt register before authorizing Milestone 2.
 
 ## Files inspected and commands run
 
