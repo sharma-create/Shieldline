@@ -1,6 +1,6 @@
 # Secure Parsing Architecture (Proposed)
 
-**Decision state:** Updated design for product-owner review; no worker, parser, archive handling, malware detection, or response feature is implemented.
+**Decision state:** Design is conditionally approved. The bounded request/response protocol foundation is implemented in `gatekeeper/parser_worker/protocol.py`; process launch, input staging/ACLs, parsers, archive handling, malware detection, and response features are not implemented.
 
 ## Decision summary
 
@@ -56,7 +56,9 @@ These tests verify the designed policy; they do not claim isolation until implem
 
 ## Response contract and evidence integrity
 
-Worker response is versioned and bounded. It includes request ID, parser identity/version, worker-computed SHA-256, consumed byte count, terminal state, bounded finding records, and resource/coverage indicators. It contains no raw content or arbitrary path. The coordinator validates schema before allocating based on response values, matches IDs/digest/count, rejects unknown fields/statuses, and owns all evidence writes.
+The implemented protocol foundation has a versioned request with request ID, parser ID, coordinator SHA-256, and input size. It contains no path or file bytes. Its response includes request ID, worker-computed SHA-256, consumed byte count, terminal state, bounded finding records, and an optional bounded reason code. The codec rejects unknown fields/statuses, duplicate JSON keys, excessive nesting, oversized payloads, excessive findings, and digest/count/request mismatches. A complete response must report the full input size. This contract is not yet connected to IPC or a process launcher.
+
+Coordinator must validate schema before allocation based on response values, match IDs/digest/count, and own all evidence writes. Any protocol error must map to a failed/incomplete scan status; this mapping remains implementation work.
 
 Evidence terms:
 

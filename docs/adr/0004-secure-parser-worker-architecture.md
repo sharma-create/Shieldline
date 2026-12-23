@@ -1,6 +1,6 @@
 # ADR 0004: Secure Parser Worker Architecture
 
-- **Status:** Conditionally approved design; implementation approval still required
+- **Status:** Conditionally approved; bounded protocol foundation implemented, OS worker implementation in progress
 - **Date:** 2026-12-23; updated 2026-12-24 after architecture review
 - **Scope:** Future complex parsers; current Phase 2 behavior remains unchanged.
 
@@ -50,4 +50,4 @@ The worker digest protects byte-to-result binding, not persistent evidence from 
 
 ## Approval gate and exclusions
 
-This revision records conditional architecture approval only. Product owner must approve the detailed byte identity contract and proposed budget before worker implementation. Until then, no parser worker or complex parser is to be implemented. No malware detection, archive extraction, quarantine, or remediation is included. Existing Phase 2 baseline is unchanged.
+The bounded protocol types/codec in `src/endpointguard/gatekeeper/parser_worker/protocol.py` are the first implementation foundation. They are not connected to a worker and do not enforce staging, AppContainer, Job Object, ACL, resource, or scan-status behavior. The coordinator integration and Windows isolation are still required before any parser can run. No malware detection, archive extraction, quarantine, or remediation is included. Existing Phase 2 baseline is unchanged.
