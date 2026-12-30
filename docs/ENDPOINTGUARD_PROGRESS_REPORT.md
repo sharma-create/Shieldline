@@ -2,8 +2,9 @@
 
 **Report date:** 2026-12-24  
 **Project:** EndpointGuard / Shieldline  
-**Current stage:** Milestone 2 foundation — protocol hardening  
-**Current status:** Protocol contract implemented and tested; worker process isolation and parser implementation are not connected or implemented. **Milestone 2 is not earned.**
+**Current stage:** Milestone 2 foundation — protocol acceptance
+
+**Current status:** Protocol contract acceptance criteria passed; worker process isolation and parser implementation are not connected or implemented. **Milestone 2 is not earned.**
 
 ## Delivery versus acceptance
 
@@ -79,11 +80,12 @@ Important limits of the foundation:
 ## Current verification and known issue
 
 - Parser protocol unit tests: **10 passed**.
+- Current protocol tests: **12 passed** as part of the complete suites.
 - Python static compilation of the protocol module completed successfully.
 - `git diff --check` completed without whitespace errors.
-- Full unittest suite: **159 tests ran, 10 skipped, 1 failed**.
-- The failure is the existing scanner test `test_file_replaced_by_other_regular_file_is_flagged_unstable`. It produced a Windows file-stat device error and `FAILED` instead of expected `UNSTABLE`; an isolated run reproduced it. Parser changes do not modify scanner code. It is recorded as TD-016 for separate investigation.
-- No full pytest run was performed for the latest protocol changes.
+- Host full pytest: **151 passed, 10 skipped, 1,127 subtests passed**.
+- Host full unittest: **161 tests ran, OK, 10 skipped**.
+- The replacement-race test passes on the host filesystem. Its sandbox-only `os.replace` failure was a virtual temp-path limitation before scanner validation; no scanner code was changed. This is recorded in TD-016.
 
 ## Current technical debt highlights
 
@@ -103,6 +105,7 @@ Important limits of the foundation:
 - `29231ba` — architecture review corrections: byte identity, DFD, Windows enforcement plan, resource policy, and evidence terms.
 - `2dc3e0d` — initial bounded parser protocol foundation.
 - `6d675fe` — protocol strictness, parser identity binding, adversarial tests, and updated documentation.
+- The accepted protocol-contract criteria and current regression results are recorded in `MILESTONE_2_PROTOCOL_ACCEPTANCE.md`.
 
 The project is tracked in the public [Shieldline GitHub repository](https://github.com/sharma-create/Shieldline). The untracked local `Antivirus.zip` was not committed or pushed.
 

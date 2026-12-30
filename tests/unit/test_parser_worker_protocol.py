@@ -71,6 +71,10 @@ class RequestContractTests(unittest.TestCase):
             with self.subTest(changes=changes), self.assertRaises(ProtocolError):
                 ParserRequest(**(base | changes))
 
+    def test_request_accepts_exact_input_ceiling(self):
+        request = create_request("sample.parser", "1.0.0", "a" * 64, MAX_INPUT_BYTES)
+        self.assertEqual(request.input_size, MAX_INPUT_BYTES)
+
     def test_decode_rejects_extra_fields_and_float_protocol_version(self):
         request = request_for()
         raw = json.loads(encode_request(request))
@@ -114,6 +118,8 @@ class ResponseContractTests(unittest.TestCase):
                            request.input_sha256, request.input_size, ParseStatus.COMPLETE),
             ParserResponse(request.request_id, request.parser_id, request.parser_version,
                            "d" * 64, request.input_size, ParseStatus.COMPLETE),
+            ParserResponse(request.request_id, "other.parser", request.parser_version,
+                           request.input_sha256, request.input_size, ParseStatus.COMPLETE),
             ParserResponse(request.request_id, request.parser_id, request.parser_version,
                            request.input_sha256, request.input_size - 1, ParseStatus.COMPLETE),
             ParserResponse(request.request_id, request.parser_id, request.parser_version,
@@ -186,6 +192,18 @@ class ResponseContractTests(unittest.TestCase):
             WorkerFinding("sample.fact", "unsafe\u202etitle")
         with self.assertRaises(ProtocolError):
             WorkerFinding("sample.fact", "fact", (("bad", object()),))
+        with self.assertRaises(ProtocolError):
+            ParserResponse(request.request_id, request.parser_id, request.parser_version,
+                           request.input_sha256, True, ParseStatus.COMPLETE)
+
+    def test_response_rejects_unknown_fields_and_statuses(self):
+        request = request_for()
+        raw = json.loads(encode_response(complete_response(request), request))
+        with self.assertRaises(ProtocolError):
+            decode_response(json.dumps(raw | {"verdict": "clean"}).encode(), request)
+        raw["status"] = "clean"
+        with self.assertRaises(ProtocolError):
+            decode_response(json.dumps(raw).encode(), request)
 
 
 if __name__ == "__main__":
