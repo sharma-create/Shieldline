@@ -18,6 +18,7 @@ These requirements govern a future parser-isolation implementation. They are des
 | SEC-12 | Security controls fail closed when OS isolation cannot be established. | Simulated unsupported/denied isolation setup prevents parser execution and returns explicit incomplete status. |
 | SEC-15 | Do not claim coherent source snapshot semantics without a filesystem snapshot or other proven source-stability mechanism. | Documentation and status distinguish exact staged-byte binding from point-in-time source identity; mutation/hardlink tests confirm observed changes are incomplete. |
 | SEC-16 | Distinguish tamper detection, application-level tamper resistance, and externally verifiable tamper evidence. | Evidence design states current database/hash-chain limits and leaves external anchoring as a future decision. |
+| SEC-17 | Treat worker-reported digest, status, and findings as untrusted claims; protocol validation is not parser attestation. | Threat model and code document the limitation; coordinator never treats worker status/findings alone as a malware verdict. |
 | SEC-13 | Evidence and output do not expose unnecessary file contents. | Review and tests confirm no raw content in logs/output and safe handling of control characters and long metadata. |
 | SEC-14 | New parsing features are not added before isolation acceptance. | Architecture review approves boundary and acceptance evidence; per-format parser budgets and tests approved before each parser. |
 

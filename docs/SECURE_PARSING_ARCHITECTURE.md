@@ -56,7 +56,11 @@ These tests verify the designed policy; they do not claim isolation until implem
 
 ## Response contract and evidence integrity
 
-The implemented protocol foundation has a versioned request with request ID, parser ID, coordinator SHA-256, and input size. It contains no path or file bytes. Its response includes request ID, worker-computed SHA-256, consumed byte count, terminal state, bounded finding records, and an optional bounded reason code. The codec rejects unknown fields/statuses, duplicate JSON keys, excessive nesting, oversized payloads, excessive findings, and digest/count/request mismatches. A complete response must report the full input size. This contract is not yet connected to IPC or a process launcher.
+The implemented protocol foundation has a versioned request with request ID, parser ID/version, coordinator SHA-256, and input size. It contains no path or file bytes. Its response includes request ID, parser ID/version, worker-reported SHA-256, consumed byte count, terminal state, bounded finding records, and a bounded reason code for non-complete states. The codec rejects unknown fields/statuses, duplicate JSON keys, excessive nesting, oversized payloads, excessive findings, and digest/count/request mismatches. A complete response must report the full input size. This contract is not yet connected to IPC or a process launcher.
+
+The worker digest is a claim from the worker, not cryptographic attestation that the worker truly consumed or parsed those bytes. Coordinator comparison can detect disagreement and protocol bugs; a compromised worker can lie. The worker boundary reduces authority and resource access, while returned facts remain untrusted input to the coordinator. The design must never treat parser status or findings as a malware verdict.
+
+The JSON codec does not authenticate the sender. `parser_id` and `parser_version` are correlation fields, not proof of process identity or executable integrity. A future launcher must bind the IPC endpoint to the expected worker process using OS-protected inherited handles or a private ACL-protected local channel, and verify the launched executable identity separately. This protocol is not suitable for network transport.
 
 Coordinator must validate schema before allocation based on response values, match IDs/digest/count, and own all evidence writes. Any protocol error must map to a failed/incomplete scan status; this mapping remains implementation work.
 

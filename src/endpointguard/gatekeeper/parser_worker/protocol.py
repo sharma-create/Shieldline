@@ -1,13 +1,16 @@
 """Strict, bounded message contract for a future isolated parser process.
 
 Messages contain metadata and digests only; the worker input is transported
-separately. This module intentionally does not start a worker or parse files.
+separately. A worker-reported digest is a claim, not attestation; parser IDs
+are consistency fields, not authentication. The future transport must provide
+local OS access control. This module does not start a worker or parse files.
 """
 from __future__ import annotations
 
 import json
 import math
 import re
+import unicodedata
 import uuid
 from dataclasses import dataclass
 from enum import Enum
@@ -41,7 +44,7 @@ class ParseStatus(str, Enum):
 def _valid_text(value: object, *, name: str, maximum: int) -> str:
     if not isinstance(value, str) or not value or len(value) > maximum:
         raise ProtocolError(f"invalid {name}")
-    if any(ord(ch) < 0x20 for ch in value):
+    if any(unicodedata.category(ch) in {"Cc", "Cf", "Cs"} for ch in value):
         raise ProtocolError(f"invalid control character in {name}")
     return value
 
@@ -52,18 +55,20 @@ class ParserRequest:
 
     request_id: str
     parser_id: str
+    parser_version: str
     input_sha256: str
     input_size: int
     version: int = PROTOCOL_VERSION
 
     def __post_init__(self) -> None:
-        if self.version != PROTOCOL_VERSION:
+        if type(self.version) is not int or self.version != PROTOCOL_VERSION:
             raise ProtocolError("unsupported protocol version")
-        if not _REQUEST_ID.fullmatch(self.request_id):
+        if not isinstance(self.request_id, str) or not _REQUEST_ID.fullmatch(self.request_id):
             raise ProtocolError("invalid request id")
-        if not _CODE.fullmatch(self.parser_id):
+        if not isinstance(self.parser_id, str) or not _CODE.fullmatch(self.parser_id):
             raise ProtocolError("invalid parser id")
-        if not _SHA256.fullmatch(self.input_sha256):
+        _valid_text(self.parser_version, name="parser version", maximum=64)
+        if not isinstance(self.input_sha256, str) or not _SHA256.fullmatch(self.input_sha256):
             raise ProtocolError("invalid input digest")
         if isinstance(self.input_size, bool) or not isinstance(self.input_size, int):
             raise ProtocolError("invalid input size")
@@ -71,9 +76,10 @@ class ParserRequest:
             raise ProtocolError("input exceeds protocol size budget")
 
 
-def create_request(parser_id: str, input_sha256: str, input_size: int) -> ParserRequest:
+def create_request(parser_id: str, parser_version: str,
+                   input_sha256: str, input_size: int) -> ParserRequest:
     """Create a request after the coordinator has staged and hashed its input."""
-    return ParserRequest(uuid.uuid4().hex, parser_id, input_sha256, input_size)
+    return ParserRequest(uuid.uuid4().hex, parser_id, parser_version, input_sha256, input_size)
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,10 +95,15 @@ class WorkerFinding:
         if not _CODE.fullmatch(self.code):
             raise ProtocolError("invalid finding code")
         _valid_text(self.title, name="finding title", maximum=512)
+        if not isinstance(self.attributes, tuple):
+            raise ProtocolError("finding attributes must be immutable pairs")
         if len(self.attributes) > MAX_ATTRIBUTES_PER_FINDING:
             raise ProtocolError("too many finding attributes")
         seen: set[str] = set()
-        for key, value in self.attributes:
+        for pair in self.attributes:
+            if not isinstance(pair, tuple) or len(pair) != 2:
+                raise ProtocolError("invalid finding attribute pair")
+            key, value = pair
             _valid_text(key, name="attribute key", maximum=64)
             if key in seen:
                 raise ProtocolError("duplicate finding attribute")
@@ -110,6 +121,8 @@ class ParserResponse:
     """Worker reply bound to one request and the bytes it actually consumed."""
 
     request_id: str
+    parser_id: str
+    parser_version: str
     input_sha256: str
     bytes_consumed: int
     status: ParseStatus
@@ -118,11 +131,14 @@ class ParserResponse:
     version: int = PROTOCOL_VERSION
 
     def __post_init__(self) -> None:
-        if self.version != PROTOCOL_VERSION:
+        if type(self.version) is not int or self.version != PROTOCOL_VERSION:
             raise ProtocolError("unsupported protocol version")
-        if not _REQUEST_ID.fullmatch(self.request_id):
+        if not isinstance(self.request_id, str) or not _REQUEST_ID.fullmatch(self.request_id):
             raise ProtocolError("invalid request id")
-        if not _SHA256.fullmatch(self.input_sha256):
+        if not isinstance(self.parser_id, str) or not _CODE.fullmatch(self.parser_id):
+            raise ProtocolError("invalid parser id")
+        _valid_text(self.parser_version, name="parser version", maximum=64)
+        if not isinstance(self.input_sha256, str) or not _SHA256.fullmatch(self.input_sha256):
             raise ProtocolError("invalid input digest")
         if isinstance(self.bytes_consumed, bool) or not isinstance(self.bytes_consumed, int):
             raise ProtocolError("invalid consumed byte count")
@@ -130,12 +146,18 @@ class ParserResponse:
             raise ProtocolError("invalid consumed byte count")
         if not isinstance(self.status, ParseStatus):
             raise ProtocolError("invalid response status")
+        if not isinstance(self.findings, tuple):
+            raise ProtocolError("findings must be an immutable tuple")
         if len(self.findings) > MAX_FINDINGS:
             raise ProtocolError("too many findings")
         if any(not isinstance(finding, WorkerFinding) for finding in self.findings):
             raise ProtocolError("invalid finding record")
         if self.status is not ParseStatus.COMPLETE and self.findings:
             raise ProtocolError("non-complete response cannot carry findings")
+        if self.status is ParseStatus.COMPLETE and self.reason_code is not None:
+            raise ProtocolError("complete response cannot carry a failure reason")
+        if self.status is not ParseStatus.COMPLETE and self.reason_code is None:
+            raise ProtocolError("non-complete response requires a reason code")
         if self.reason_code is not None:
             _valid_text(self.reason_code, name="reason code", maximum=128)
             if not _CODE.fullmatch(self.reason_code):
@@ -146,6 +168,8 @@ def _response_payload(response: ParserResponse) -> dict[str, Any]:
     return {
         "version": response.version,
         "request_id": response.request_id,
+        "parser_id": response.parser_id,
+        "parser_version": response.parser_version,
         "input_sha256": response.input_sha256,
         "bytes_consumed": response.bytes_consumed,
         "status": response.status.value,
@@ -168,6 +192,7 @@ def encode_request(request: ParserRequest) -> bytes:
             "version": request.version,
             "request_id": request.request_id,
             "parser_id": request.parser_id,
+            "parser_version": request.parser_version,
             "input_sha256": request.input_sha256,
             "input_size": request.input_size,
         },
@@ -181,6 +206,8 @@ def encode_request(request: ParserRequest) -> bytes:
 def _validate_binding(response: ParserResponse, request: ParserRequest) -> None:
     if response.request_id != request.request_id:
         raise ProtocolError("response request id mismatch")
+    if response.parser_id != request.parser_id or response.parser_version != request.parser_version:
+        raise ProtocolError("response parser identity mismatch")
     if response.input_sha256 != request.input_sha256:
         raise ProtocolError("worker input digest mismatch")
     if response.bytes_consumed > request.input_size:
@@ -211,6 +238,10 @@ def _reject_duplicate_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
             raise ProtocolError("duplicate JSON key")
         result[key] = value
     return result
+
+
+def _reject_json_constant(value: str) -> None:
+    raise ProtocolError(f"invalid JSON number: {value}")
 
 
 def _check_json_depth(payload: bytes) -> None:
@@ -246,9 +277,7 @@ def _load_json(payload: bytes) -> object:
         return json.loads(
             payload.decode("utf-8"),
             object_pairs_hook=_reject_duplicate_pairs,
-            parse_constant=lambda _value: (_ for _ in ()).throw(
-                ProtocolError("invalid JSON number")
-            ),
+            parse_constant=_reject_json_constant,
         )
     except ProtocolError:
         raise
@@ -261,14 +290,17 @@ def decode_request(payload: bytes) -> ParserRequest:
     if not isinstance(payload, bytes) or len(payload) > MAX_REQUEST_BYTES:
         raise ProtocolError("invalid request byte length")
     raw = _load_json(payload)
-    required = {"version", "request_id", "parser_id", "input_sha256", "input_size"}
+    required = {
+        "version", "request_id", "parser_id", "parser_version", "input_sha256", "input_size",
+    }
     if not isinstance(raw, dict) or set(raw) != required:
         raise ProtocolError("invalid request shape")
-    if isinstance(raw["version"], bool) or raw["version"] != PROTOCOL_VERSION:
+    if type(raw["version"]) is not int or raw["version"] != PROTOCOL_VERSION:
         raise ProtocolError("unsupported protocol version")
     return ParserRequest(
         request_id=raw["request_id"],
         parser_id=raw["parser_id"],
+        parser_version=raw["parser_version"],
         input_sha256=raw["input_sha256"],
         input_size=raw["input_size"],
         version=raw["version"],
@@ -299,12 +331,12 @@ def decode_response(payload: bytes, request: ParserRequest) -> ParserResponse:
         raise ProtocolError("response exceeds IPC byte budget")
     raw = _load_json(payload)
     required = {
-        "version", "request_id", "input_sha256", "bytes_consumed", "status",
-        "reason_code", "findings",
+        "version", "request_id", "parser_id", "parser_version", "input_sha256",
+        "bytes_consumed", "status", "reason_code", "findings",
     }
     if not isinstance(raw, dict) or set(raw) != required:
         raise ProtocolError("invalid response shape")
-    if isinstance(raw["version"], bool) or raw["version"] != PROTOCOL_VERSION:
+    if type(raw["version"]) is not int or raw["version"] != PROTOCOL_VERSION:
         raise ProtocolError("unsupported protocol version")
     try:
         status = ParseStatus(raw["status"])
@@ -315,6 +347,8 @@ def decode_response(payload: bytes, request: ParserRequest) -> ParserResponse:
         raise ProtocolError("invalid findings collection")
     response = ParserResponse(
         request_id=raw["request_id"],
+        parser_id=raw["parser_id"],
+        parser_version=raw["parser_version"],
         input_sha256=raw["input_sha256"],
         bytes_consumed=raw["bytes_consumed"],
         status=status,
