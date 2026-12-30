@@ -3,7 +3,11 @@
 **Report date:** 2026-12-24  
 **Project:** EndpointGuard / Shieldline  
 **Current stage:** Milestone 2 foundation — protocol hardening  
-**Current status:** Protocol contract implemented and tested; worker process isolation and parser implementation are not connected or implemented.
+**Current status:** Protocol contract implemented and tested; worker process isolation and parser implementation are not connected or implemented. **Milestone 2 is not earned.**
+
+## Delivery versus acceptance
+
+Project rule: a commit records delivered code or documentation; a milestone is earned only after its acceptance criteria pass and supporting evidence is recorded. Milestone 1 is product-owner approved with its results preserved below. Milestone 2 remains in progress and not earned; its commits record delivered design and protocol foundation only. See [Delivery and Milestone Policy](DELIVERY_AND_MILESTONE_POLICY.md).
 
 ## Executive summary
 

@@ -4,6 +4,8 @@
 - **Date:** 2026-12-23; updated 2026-12-24 after architecture review
 - **Scope:** Future complex parsers; current Phase 2 behavior remains unchanged.
 
+The protocol foundation commit records delivery only. Milestone 2 is not earned until its security and compatibility acceptance criteria pass with recorded evidence.
+
 ## Context
 
 Parsing attacker-controlled file bytes in the CLI process shares the invoking user's privilege and resource boundary. Existing application-level file/time guards are not an OS-enforced parser CPU or memory boundary. Review requires a clear binding between parsed bytes and coordinator digest, Windows process setup/containment, an actual data-flow model, evidence-integrity terminology, and justified initial resource policy.
