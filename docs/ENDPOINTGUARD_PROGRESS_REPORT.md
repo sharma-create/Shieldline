@@ -1,0 +1,107 @@
+# EndpointGuard Project Progress Report
+
+**Report date:** 2026-12-24  
+**Project:** EndpointGuard / Shieldline  
+**Current stage:** Milestone 2 foundation — protocol hardening  
+**Current status:** Protocol contract implemented and tested; worker process isolation and parser implementation are not connected or implemented.
+
+## Executive summary
+
+The Phase 2 EndpointGuard scanner and its evidence components were preserved. Milestone 1 verified the available Windows host and fixed a concurrent SQLite WAL initialization race. Milestone 2 produced a STRIDE threat model, data-flow diagram, attack-surface register, trust-boundary design, proposed parser-worker architecture, Windows enforcement plan, resource-budget proposal, requirements, ADR, and updated technical debt.
+
+After product-owner direction to begin with a safe foundation, a bounded parser-worker request/response protocol was added. It is not connected to a process or to the scanner. No complex parser, malware detection, archive extraction, quarantine, or remediation was implemented.
+
+## Milestone 1: Windows validation and SQLite initialization
+
+### Verified platform
+
+- Windows 11 Home Single Language, version 26H2, build 26300.10251.
+- General Availability Channel; no local Insider enrollment was identified.
+- Python 3.13.5, standard non-administrator account.
+- Windows validation covers this one available configuration only; Windows 10 and other Windows 11 configurations remain unvalidated.
+- Unsupported or unavailable cases remain explicit: POSIX-only tests, symlink creation without the required privilege/Developer Mode, and OneDrive Files On-Demand placeholders.
+
+### SQLite race and fix
+
+Concurrent first-time `EvidenceStore` constructors could race at `PRAGMA journal_mode=WAL`. SQLite could return `database is locked` immediately from the journal-mode transition even with a connection timeout. The fix checks the persisted journal mode, skips an already completed WAL setup, and retries transient busy/locked results with bounded exponential backoff. It fails closed if WAL cannot be established; schema and evidence behavior were preserved.
+
+### Recorded verification
+
+- Pre-fix initialization race: 8/8 sandbox runs and 3/8 host-temp runs failed in the thread case; synchronized process regression reproduced it as well.
+- Post-fix: 100/100 host stress rounds with 8 simultaneous initializers each passed WAL and integrity checks.
+- Post-fix: 10/10 synchronized multiprocess stress rounds with 4 processes each passed.
+- Concurrent decision-log append test passed with 90 records and a valid hash chain.
+- Pytest: 139 passed, 10 skipped, 1,109 subtests passed.
+- Unittest: 149 tests, OK, 10 skipped.
+
+### SQLite fix commit
+
+`ea13b6bd20af8262e15eaa99e48e07597b41c57d` — `fix: retry transient WAL initialization locks`.
+
+## Milestone 2: threat model and architecture design
+
+The design package covers:
+
+- STRIDE threat model, including file/path spoofing, content/evidence tampering, disclosure, denial of service, and parser privilege abuse.
+- Data-flow diagram with untrusted input, coordinator, current checks, staged input, proposed worker, IPC, SQLite evidence store, decision log, and operator output.
+- Attack surface and trust boundaries.
+- File identity and TOCTOU analysis, including path replacement, hardlink mutation, and source mutation during staging.
+- Proposed Windows AppContainer/restricted identity and Job Object launch order, access restrictions, child-process containment, network/file denial tests, and teardown.
+- Proposed initial budgets: 256 MiB input, 512 MiB worker memory, 25 seconds worker CPU and 30 seconds wall time per file, one worker, 1 MiB response, 256 findings, 15 minutes per scan, 256 MiB staging, and 30 worker-eligible files per scan. These are provisional and require representative measurements.
+- Evidence-integrity terminology distinguishing tamper detection, application-level tamper resistance, and externally verifiable tamper evidence. External anchoring remains a future decision.
+- Security requirements, acceptance criteria, ADR 0004, and updated debt register.
+
+The design does not claim AppContainer and Job Objects alone form a complete sandbox. It requires fail-closed behavior when restrictions cannot be established and does not permit unrestricted parser fallback.
+
+## Implemented protocol foundation
+
+Files:
+
+- `src/endpointguard/gatekeeper/parser_worker/protocol.py`
+- `src/endpointguard/gatekeeper/parser_worker/__init__.py`
+- `tests/unit/test_parser_worker_protocol.py`
+
+The protocol defines a versioned request with request ID, parser ID/version, input SHA-256, and input size. It has no path or file-content field. Responses bind to the request and include parser identity/version, worker-reported digest, byte count, status, reason code, and bounded findings.
+
+The codec enforces the current protocol limits and rejects malformed/unknown schemas, duplicate JSON keys, excessive nesting, invalid protocol-version types, invalid text/control characters, non-finite numbers, excessive findings/attributes, oversized payloads, and request/parser/digest/count mismatches. Complete responses must report the full input length. Non-complete responses require a reason code and cannot contain findings.
+
+Important limits of the foundation:
+
+- The worker-reported digest is a claim, not attestation. A compromised worker can lie about what it read.
+- Parser ID/version fields are not authentication. Future IPC needs an OS-protected local channel and separate executable identity verification.
+- The codec is not connected to IPC, a worker process, staging, AppContainer, Job Objects, or scan-status mapping.
+- No parser or verdict logic uses this contract today.
+
+## Current verification and known issue
+
+- Parser protocol unit tests: **10 passed**.
+- Python static compilation of the protocol module completed successfully.
+- `git diff --check` completed without whitespace errors.
+- Full unittest suite: **159 tests ran, 10 skipped, 1 failed**.
+- The failure is the existing scanner test `test_file_replaced_by_other_regular_file_is_flagged_unstable`. It produced a Windows file-stat device error and `FAILED` instead of expected `UNSTABLE`; an isolated run reproduced it. Parser changes do not modify scanner code. It is recorded as TD-016 for separate investigation.
+- No full pytest run was performed for the latest protocol changes.
+
+## Current technical debt highlights
+
+- Parser worker process isolation and coordinator integration are not implemented.
+- Source staging ACL, digest lifecycle, worker process creation, and enforcement tests remain to be built.
+- Ordinary copying from a mutable source handle cannot prove a coherent point-in-time snapshot against every concurrent mutation.
+- Whole-scan budgets and the proposed worker budgets need product review and measurement.
+- Windows network/file access denial, Job Object limits, process-tree handling, teardown, and fail-closed behavior remain unverified in implementation.
+- Existing filesystem race limitations, Windows support breadth, POSIX skips, OneDrive/symlink gaps, and evidence anchoring limitations remain documented.
+
+## Git history and traceability
+
+- `2c77d3a` — original Phase 2 baseline, preserved.
+- `1505d2c` — Milestone 1 Windows correction report.
+- `ea13b6b` — SQLite WAL initialization race fix and regression tests.
+- `77d037e` — Milestone 2 threat-model and architecture documentation package.
+- `29231ba` — architecture review corrections: byte identity, DFD, Windows enforcement plan, resource policy, and evidence terms.
+- `2dc3e0d` — initial bounded parser protocol foundation.
+- `6d675fe` — protocol strictness, parser identity binding, adversarial tests, and updated documentation.
+
+The project is tracked in the public [Shieldline GitHub repository](https://github.com/sharma-create/Shieldline). The untracked local `Antivirus.zip` was not committed or pushed.
+
+## Next work boundary
+
+The next implementation work should remain limited to proving the isolation foundation: stage input from a coordinator-opened handle, enforce a per-job ACL, implement suspended Windows worker creation and Job Object/AppContainer restrictions, establish protected local IPC, map protocol failures to incomplete/failed scan status, and verify enforcement. No parser should be connected until those controls pass the documented acceptance plan. Malware detection, archive extraction, quarantine, and remediation remain outside the approved scope.
