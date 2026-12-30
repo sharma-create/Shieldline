@@ -43,8 +43,8 @@ flowchart LR
 ## Flow semantics
 
 1. The coordinator receives untrusted paths and opens the source itself. Path lookup ends at this boundary; the worker is never allowed to resolve the user's original path. Current Phase 2 checks remain on their existing branch.
-2. Proposed preferred transport is a private staged copy produced by reading the already-open source handle. The coordinator hashes the exact bytes written to staging, flushes/closes its write handle, then grants the worker read access to that per-job object. The worker independently hashes the bytes it consumes and returns that digest with the request ID.
-3. The coordinator accepts parse output only if the request ID matches, the worker digest equals the coordinator's staging digest, the response schema and size are valid, and status is complete. Any mismatch or partial copy/read returns failed/incomplete and is not a clean result.
+2. Proposed preferred transport is a private staged copy produced by reading the already-open source handle. The coordinator hashes the complete bytes written to staging, flushes/closes its write handle, then grants the worker read access to that per-job object. The worker independently hashes the entire staged input and returns that full-input digest. `bytes_consumed` is a separate parser-read count.
+3. The coordinator accepts a complete parse result only if request/parser identity matches, the worker's full-stage digest equals the coordinator's full-stage digest, parser consumption meets protocol v1's complete condition, and response schema/size are valid. A digest mismatch or partial stage read is failed/incomplete. If the parser itself consumes only part of the fully hashed stage, return `incomplete` with a reason and the lower `bytes_consumed`; still verify the full-stage digest. It is not a clean result.
 4. The coordinator alone writes evidence and decision records. The worker has no DB/log path, no write channel to those stores, no arbitrary output path, and no remediation interface.
 5. Output distinguishes complete, incomplete, and failed analysis. A worker failure cannot silently disappear or become a clean outcome.
 

@@ -66,9 +66,9 @@ Files:
 - `src/endpointguard/gatekeeper/parser_worker/__init__.py`
 - `tests/unit/test_parser_worker_protocol.py`
 
-The protocol defines a versioned request with request ID, parser ID/version, input SHA-256, and input size. It has no path or file-content field. Responses bind to the request and include parser identity/version, worker-reported digest, byte count, status, reason code, and bounded findings.
+The protocol defines `input_sha256` as the digest of the **complete staged input** and `input_size` as its complete length. The future worker must independently hash the entire stage even when the parser reads only a prefix. `bytes_consumed` separately records bytes consumed by the parser. In protocol v1, partial parser consumption is `incomplete` with a reason code and the actual count; the full-stage digest must still match. Complete responses must report parser consumption equal to input size.
 
-The codec enforces the current protocol limits and rejects malformed/unknown schemas, duplicate JSON keys, excessive nesting, invalid protocol-version types, invalid text/control characters, non-finite numbers, excessive findings/attributes, oversized payloads, and request/parser/digest/count mismatches. Complete responses must report the full input length. Non-complete responses require a reason code and cannot contain findings.
+The codec enforces the current protocol limits and rejects malformed/unknown schemas, duplicate JSON keys, excessive nesting, invalid protocol-version types, invalid text/control characters, non-finite numbers, excessive findings/attributes, oversized payloads, and request/parser/digest/count mismatches. Protocol v1 requires complete responses to report parser consumption equal to the full input length. Non-complete responses require a reason code and cannot contain findings.
 
 Important limits of the foundation:
 
@@ -86,6 +86,8 @@ Important limits of the foundation:
 - Host full pytest: **151 passed, 10 skipped, 1,127 subtests passed**.
 - Host full unittest: **161 tests ran, OK, 10 skipped**.
 - The replacement-race test passes on the host filesystem. Its sandbox-only `os.replace` failure was a virtual temp-path limitation before scanner validation; no scanner code was changed. This is recorded in TD-016.
+
+Exact host commands and environment are recorded in [the protocol acceptance report](MILESTONE_2_PROTOCOL_ACCEPTANCE.md): Windows 11 Home Single Language 26H2 build 26300.10251, Python 3.13.5, standard non-admin account, commands run from the repository root outside the sandbox.
 
 ## Current technical debt highlights
 
