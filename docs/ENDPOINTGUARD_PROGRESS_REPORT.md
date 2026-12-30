@@ -8,7 +8,7 @@
 
 ## Delivery versus acceptance
 
-Project rule: a commit records delivered code or documentation; a milestone is earned only after its acceptance criteria pass and supporting evidence is recorded. Milestone 1 is product-owner approved with its results preserved below. Milestone 2 remains in progress and not earned; its commits record delivered design and protocol foundation only. See [Delivery and Milestone Policy](DELIVERY_AND_MILESTONE_POLICY.md).
+Project rule: a commit records delivered code or documentation; a milestone is earned only after its acceptance criteria pass and supporting evidence is recorded. Milestone 1 is product-owner approved with its results preserved below. Milestone 2 remains in progress and not earned; its commits record delivered design and protocol foundation only.
 
 ## Executive summary
 
@@ -79,15 +79,17 @@ Important limits of the foundation:
 
 ## Current verification and known issue
 
-- Parser protocol unit tests: **10 passed**.
-- Current protocol tests: **12 passed** as part of the complete suites.
-- Python static compilation of the protocol module completed successfully.
-- `git diff --check` completed without whitespace errors.
-- Host full pytest: **151 passed, 10 skipped, 1,127 subtests passed**.
-- Host full unittest: **161 tests ran, OK, 10 skipped**.
-- The replacement-race test passes on the host filesystem. Its sandbox-only `os.replace` failure was a virtual temp-path limitation before scanner validation; no scanner code was changed. This is recorded in TD-016.
+**Host environment:** Windows 11 Home Single Language, version 26H2, OS build 26300.10251; Python 3.13.5; standard non-administrator account. Commands ran from the repository root through host execution outside the sandbox, using the host filesystem and normal host temporary directory.
 
-Exact host commands and environment are recorded in [the protocol acceptance report](MILESTONE_2_PROTOCOL_ACCEPTANCE.md): Windows 11 Home Single Language 26H2 build 26300.10251, Python 3.13.5, standard non-admin account, commands run from the repository root outside the sandbox.
+| Verification | Exact command | Result |
+|---|---|---|
+| Isolated Windows file-replacement race regression | `python -m unittest tests.unit.test_hardening_scanner.RaceAndSymlinkTests.test_file_replaced_by_other_regular_file_is_flagged_unstable -v` | 1 test passed. |
+| Full unittest suite | `python -m unittest discover -s tests -t .` | 161 tests ran; OK; 10 skipped. |
+| Full pytest suite | `python -m pytest -q -rs` | 151 passed, 10 skipped, 1,127 subtests passed. |
+| Protocol unit tests | Included in both full suites | 12 protocol tests passed. |
+| Static and documentation checks | `python -m py_compile src/endpointguard/gatekeeper/parser_worker/protocol.py src/endpointguard/gatekeeper/parser_worker/__init__.py`; `git diff --check`; consistency search for digest/consumption wording | Compilation and whitespace checks passed; no stale protocol wording remained after the documentation correction. |
+
+An earlier run inside the sandbox failed because its virtual temp path rejected the race test's `os.replace` before scanner identity validation. The isolated test and both full suites pass on the host filesystem. No scanner code or race assertion was changed. The ten skipped cases remain documented POSIX, symlink-permission/availability, and Windows-invalid-filename cases.
 
 ## Current technical debt highlights
 
@@ -107,7 +109,10 @@ Exact host commands and environment are recorded in [the protocol acceptance rep
 - `29231ba` — architecture review corrections: byte identity, DFD, Windows enforcement plan, resource policy, and evidence terms.
 - `2dc3e0d` — initial bounded parser protocol foundation.
 - `6d675fe` — protocol strictness, parser identity binding, adversarial tests, and updated documentation.
-- The accepted protocol-contract criteria and current regression results are recorded in `MILESTONE_2_PROTOCOL_ACCEPTANCE.md`.
+- `22614d1` — protocol acceptance record and resolved host regression results.
+- `8511420` — consolidated project progress report.
+- `9aa2878` — delivery-versus-acceptance policy.
+- `6cedb1e` — clarified complete staged-input digest versus parser-consumed byte count and recorded exact host verification commands.
 
 The project is tracked in the public [Shieldline GitHub repository](https://github.com/sharma-create/Shieldline). The untracked local `Antivirus.zip` was not committed or pushed.
 
